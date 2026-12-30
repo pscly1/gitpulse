@@ -61,6 +61,7 @@ gitpulse [options] [path]
   --since <date>     only commits after this date (passed to git log)
   --author <name>    only commits by this author
   --top <n>          show n busiest days / heaviest commits (default 5)
+  --weeks <n>        add a calendar of the last n weeks (text only)
   --json             machine-readable output
   --no-graph         skip the hour histogram
   -h, --help         this message
@@ -76,8 +77,14 @@ gitpulse                       # current directory
 gitpulse ~/code/myproject      # another repo
 gitpulse . --since 2026-01-01  # this year only
 gitpulse . --author alice      # one person's rhythm
+gitpulse . --weeks 13          # thirteen weeks, oldest column first
 gitpulse . --json | jq .longest_streak
 ```
+
+The calendar ends with the Monday–Sunday week of the last matching commit,
+so it follows the selected author and date filters. Each row is a weekday.
+`╱` marks an empty day; `░`, `▒`, `▓` and `█` mean one, two, three and
+four or more commits. The calendar does not affect `--json`.
 
 ## What it answers
 
@@ -109,8 +116,8 @@ gitpulse . --json | jq .longest_streak
 cargo test
 ```
 
-Twelve unit tests cover the record parser (including the separator edge case and binary files), the
-weekday mapping, streak maths across Feb 29, heaviest-commit ranking, monthly grouping,
+Unit tests cover the record parser (including the separator edge case and binary files), the
+weekday mapping, streaks and calendar weeks across Feb 29, heaviest-commit ranking, monthly grouping,
 dropped-record accounting, and JSON shape.
 
 ## License

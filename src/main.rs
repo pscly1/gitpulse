@@ -56,6 +56,7 @@ Options:
   --since <date>     only commits after this date (passed to git log)
   --author <name>    only commits by this author
   --top <n>          show n busiest days (default 5)
+  --weeks <n>        add a calendar of the last n weeks (text only)
   --json             machine-readable output
   --no-graph         skip the hour histogram
   -h, --help         this message
@@ -353,6 +354,41 @@ fn render(r: &Report, top_n: usize, graph: bool) -> String {
     out
 }
 
+/// One column per Monday-to-Sunday week, ending with the last matching commit's week.
+fn render_weeks(r: &Report, weeks: u16) -> String {
+    let Some(last) = day_to_ordinal(&r.last_date) else {
+        return String::new();
+    };
+    // Day zero was a Thursday, three days after Monday.
+    let monday = last - (last + 3).rem_euclid(7);
+    let start = monday - 7 * (i64::from(weeks) - 1);
+    let mut columns = vec![['╱'; 7]; usize::from(weeks)];
+    for (date, count) in &r.top_days {
+        let Some(day) = day_to_ordinal(date) else {
+            continue;
+        };
+        if !(start..=last).contains(&day) {
+            continue;
+        }
+        let offset = (day - start) as usize;
+        columns[offset / 7][offset % 7] = match count {
+            1 => '░',
+            2 => '▒',
+            3 => '▓',
+            _ => '█',
+        };
+    }
+
+    let mut out = format!("\nby week (oldest first, last commit {})\n", r.last_date);
+    for (i, name) in ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].iter().enumerate() {
+        out.push_str(&format!("  {name}  "));
+        out.extend(columns.iter().map(|week| week[i]));
+        out.push('\n');
+    }
+    out.push_str("  ╱ 0  ░ 1  ▒ 2  ▓ 3  █ 4+ commits\n");
+    out
+}
+
 fn json_escape(s: &str) -> String {
     s.replace('\\', "\\\\").replace('"', "\\\"")
 }
@@ -449,6 +485,7 @@ fn main() {
     let mut top_n = 5usize;
     let mut json = false;
     let mut graph = true;
+    let mut weeks = None;
     let mut path = ".".to_string();
 
     let mut i = 0;
@@ -481,6 +518,16 @@ fn main() {
                     Some(v) => author = Some(v.clone()),
                     None => {
                         eprintln!("gitpulse: --author needs a value");
+                        std::process::exit(2);
+                    }
+                }
+            }
+            "--weeks" => {
+                i += 1;
+                match args.get(i).and_then(|v| v.parse::<u16>().ok()) {
+                    Some(n) if n > 0 => weeks = Some(n),
+                    _ => {
+                        eprintln!("gitpulse: --weeks needs a number between 1 and 65535");
                         std::process::exit(2);
                     }
                 }
@@ -523,6 +570,9 @@ fn main() {
         println!("{}", render_json(&report, top_n));
     } else {
         print!("{}", render(&report, top_n, graph));
+        if let Some(n) = weeks {
+            print!("{}", render_weeks(&report, n));
+        }
     }
 }
 
@@ -616,6 +666,33 @@ mod tests {
         assert_eq!(r.distinct_days, 4);
         assert_eq!(r.longest_streak, 3);
         assert_eq!(r.current_streak, 1);
+    }
+
+    #[test]
+    fn calendar_crosses_leap_day_and_starts_a_column_on_monday() {
+        let log = "\u{1e}a\u{1f}7|2024-02-25|12:00:00\
+                   \u{1e}b\u{1f}4|2024-02-29|12:00:00\
+                   \u{1e}c\u{1f}4|2024-02-29|14:00:00\
+                   \u{1e}d\u{1f}7|2024-03-03|12:00:00\
+                   \u{1e}e\u{1f}1|2024-03-04|12:00:00";
+        let report = build_report(&parse_log(log).0);
+        let calendar = render_weeks(&report, 2);
+        let rows: Vec<_> = calendar.lines().skip(2).take(7).collect();
+        assert_eq!(
+            rows,
+            [
+                "  Mon  ╱░", "  Tue  ╱╱", "  Wed  ╱╱", "  Thu  ▒╱",
+                "  Fri  ╱╱", "  Sat  ╱╱", "  Sun  ░╱",
+            ]
+        );
+        let latest = render_weeks(&report, 1);
+        assert_eq!(latest.lines().nth(2), Some("  Mon  ░"));
+        assert_eq!(latest.lines().nth(5), Some("  Thu  ╱"));
+    }
+
+    #[test]
+    fn calendar_omits_empty_reports() {
+        assert!(render_weeks(&Report::default(), 13).is_empty());
     }
 
     #[test]
